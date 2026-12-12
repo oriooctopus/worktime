@@ -1940,8 +1940,10 @@ def week_block(day: str) -> dict:
     """Main's progress through `day`'s Mon-Sun week: every day's goal summed,
     and the credited time of each day's snapshot. `pace_sec` is the goal of the
     days up to and including `day`, i.e. what would be done if every goal so
-    far had been met; the menu draws it as a tick."""
+    far had been met; the menu draws it as a tick. Days in the goals file's
+    `untracked_days` contribute no credited time, matching the dashboard."""
     monday = shift_day(day, -datetime.strptime(day, "%Y-%m-%d").weekday())
+    untracked = set(_read_goals().get("untracked_days", []))
     target = credited = pace = 0
     for i in range(7):
         d = shift_day(monday, i)
@@ -1950,7 +1952,7 @@ def week_block(day: str) -> dict:
         if d <= day:
             pace += t
         path = snapshot_path(d)
-        if os.path.exists(path):
+        if d not in untracked and os.path.exists(path):
             with open(path) as fh:
                 credited += json.load(fh)["buckets"]["main"]["credited_sec"]
     return {"target_sec": target, "credited_sec": credited, "pace_sec": pace}

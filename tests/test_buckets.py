@@ -638,3 +638,13 @@ def test_week_block_sums_the_weeks_goals_and_credited_and_paces_to_today(world):
                   "pace_sec": 12 * 3600}
     # Sunday belongs to the same week as the Monday before it.
     assert wp.week_block("2026-03-08")["pace_sec"] == 20 * 3600
+
+
+def test_week_block_leaves_out_untracked_days(world):
+    os.makedirs(wp.VAULT_SNAPSHOT_DIR, exist_ok=True)
+    for d, credited in (("2026-03-02", 3600), ("2026-03-03", 7200)):
+        with open(wp.snapshot_path(d), "w") as fh:
+            json.dump({"buckets": {"main": {"credited_sec": credited}}}, fh)
+    with open(wp.GOALS_FILE, "w") as fh:
+        json.dump({"untracked_days": ["2026-03-02"]}, fh)
+    assert wp.week_block("2026-03-04")["credited_sec"] == 7200
