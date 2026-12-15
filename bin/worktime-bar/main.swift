@@ -13,6 +13,15 @@ import Carbon.HIToolbox
 import CoreAudio
 import Foundation
 
+// Every clock this app writes or draws is the probe's clock, not the Mac's.
+// The focus and idle logs carry bare "HH:mm:ss" stamps that the probe reads
+// through wc.local_tz(). When the Mac's zone followed travel to Denver, those
+// stamps landed two hours early against prompts placed in New York time, so
+// focus stopped bridging the gaps between prompts and a continuous evening
+// split into minute-long sessions. Pinning the default zone before anything
+// formats a date makes every DateFormatter here agree with the probe.
+NSTimeZone.default = worktimeTimeZone()
+
 // Overridable so the app can be run against a probe that reports a chosen
 // state. The audio watcher only acts while the probe says a meeting is live,
 // and there is no way to make that true on demand with the real probe short of
