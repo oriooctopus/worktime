@@ -32,6 +32,7 @@ import shutil
 import sqlite3
 import sys
 import tempfile
+import time
 from datetime import datetime, timedelta
 
 try:
@@ -586,6 +587,24 @@ def read_history_queries(path, queries):
     what this code expects, which is a bug and still raises -- as does every
     other sqlite failure, including the malformed-image case above.
     """
+    for attempt in range(HISTORY_COPY_ATTEMPTS):
+        try:
+            return _read_history_copy(path, queries)
+        except (sqlite3.DatabaseError, OSError):
+            # A copy taken while Chrome writes can still tear (journal created
+            # or removed mid-copy), and a copy of a 60MB file can hit a
+            # transient ENOMEM. Each attempt takes a fresh copy; the last
+            # failure is raised, never swallowed.
+            if attempt == HISTORY_COPY_ATTEMPTS - 1:
+                raise
+            time.sleep(HISTORY_COPY_PAUSE)
+
+
+HISTORY_COPY_ATTEMPTS = 4
+HISTORY_COPY_PAUSE = 0.3
+
+
+def _read_history_copy(path, queries):
     tmp_dir = tempfile.mkdtemp(prefix="worktime-history-")
     try:
         tmp = os.path.join(tmp_dir, "History")

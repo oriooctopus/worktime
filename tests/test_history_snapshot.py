@@ -126,3 +126,37 @@ def test_wal_sidecars_are_copied_when_present(tmp_path, monkeypatch):
     con.close()
     assert seen[0] == "History"
     assert "History-wal" in seen
+
+
+def test_torn_first_copy_is_retried(tmp_path, monkeypatch):
+    """A copy that reads as malformed is retaken; a good second copy succeeds."""
+    db = str(tmp_path / "History")
+    con = sqlite3.connect(db)
+    con.execute("CREATE TABLE visits(id INTEGER PRIMARY KEY, v TEXT)")
+    con.execute("INSERT INTO visits(v) VALUES('a')")
+    con.commit()
+    con.close()
+    monkeypatch.setattr(wc, "HISTORY_COPY_PAUSE", 0, raising=False)
+    real = shutil.copy2
+    calls = []
+
+    def torn_first(src, dst, *a, **k):
+        calls.append(src)
+        if len(calls) == 1:
+            with open(dst, "wb") as f:
+                f.write(b"not a database" * 100)
+            return dst
+        return real(src, dst, *a, **k)
+
+    monkeypatch.setattr(wc.shutil, "copy2", torn_first)
+    out = wc.read_history_queries(db, [("SELECT count(*) FROM visits", [])])
+    assert out[0][0][0] == 1
+
+
+def test_persistently_torn_copy_still_raises(tmp_path, monkeypatch):
+    db = str(tmp_path / "History")
+    with open(db, "wb") as f:
+        f.write(b"not a database" * 100)
+    monkeypatch.setattr(wc, "HISTORY_COPY_PAUSE", 0, raising=False)
+    with pytest.raises(sqlite3.DatabaseError):
+        wc.read_history_queries(db, [("SELECT 1 FROM visits", [])])
