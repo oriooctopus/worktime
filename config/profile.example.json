@@ -13,6 +13,9 @@
   "_focus_extra_apps": "Bundle ids to count as work on top of the built-in list, which names Slack, Zoom, Zed, Granola and GitHub Desktop. Obsidian is deliberately absent from that list because one vault held both meeting notes and a grocery list -- if yours is only ever the job, add 'md.obsidian' here and its foreground time counts. Omit the key to change nothing.",
   "focus_extra_apps": [],
 
+  "_slack_work_teams": "Slack team ids (they start with T) that are work. Set it when the Slack app also holds a personal workspace: Slack time and Slack sends then count only while a listed workspace is the one in front. Find the ids in ~/Library/Application Support/Slack/logs/default/webapp-console.log, where every line names its team in brackets. Omit the key to count every workspace.",
+  "slack_work_teams": ["T00000000"],
+
   "_long_read": "Turn this on if your work is READING rather than clicking. Normally a page earns credit at the moment you switch to it, which suits a day of quick navigation -- hundreds of switches, each one holding the day open. Read a single article for forty minutes and that produces one switch and thirty-nine minutes of apparent silence. Enabled, a page you are sitting on keeps earning, but only while the machine says somebody is still there: scrolling counts, so a reader stays credited and a tab left open in an empty room stops within max_idle_sec. Leave it out or set enabled false to keep the default behaviour.",
   "long_read": {
     "enabled": false,

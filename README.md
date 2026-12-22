@@ -165,6 +165,16 @@ green, and focus is app-level only. Window titles -- which channel, which
 document -- would need Accessibility permission, so the tracker stays at app
 granularity rather than asking for it.
 
+Slack is the one app split further, by workspace, because the same window
+holds the work workspace and a personal one. Set `slack_work_teams` in the
+profile to the work team ids and Slack foreground time and Slack sends count
+only while one of those is in front. No permission is needed: the client's
+console log tags every navigation with its team id, the probe copies each
+workspace switch into `slack-teams.jsonl` in the state dir (the log itself
+rotates within a day), and each Slack focus row is matched to the workspace in
+front at that second. A switch between workspaces counts as a switch between
+apps. Samples from before the first recorded switch count as they always did.
+
 ## Two settings for a different kind of day
 
 Both are off by default, both live in `profile.json`, and both exist because

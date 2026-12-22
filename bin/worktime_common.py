@@ -295,6 +295,18 @@ def google_work_account(profile=None):
     return None if index is None else int(index)
 
 
+def slack_work_teams(profile=None):
+    """Slack team ids whose foreground time is work, as a set of strings.
+
+    Empty means the setting is off and Slack counts whichever workspace is in
+    front. The same Slack window holds the work workspace and a personal one,
+    so being frontmost says nothing about which; the team id is the part that
+    does, and only the person knows which of theirs is the job.
+    """
+    profile = load_profile() if profile is None else profile
+    return {str(t).upper() for t in profile.get("slack_work_teams") or []}
+
+
 def work_localhost_ports(profile=None):
     """The localhost ports that serve the work app, as a set of ints."""
     profile = load_profile() if profile is None else profile

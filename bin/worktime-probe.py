@@ -63,6 +63,7 @@ Usage:
 
 from __future__ import annotations  # 3.8 can parse the annotations
 
+import bisect
 import functools
 import hashlib
 import http.client
@@ -1065,6 +1066,12 @@ def last_slack_send(day: str) -> datetime | None:
                 m = SLACK_SEND_LINE.match(line)
                 if not m or f"{m.group(1)}/{m.group(2)}/{m.group(3)}" != stamp:
                     continue
+                # A message sent into the personal workspace is somebody at
+                # the desk, but not at work.
+                if _SLACK_WORK_TEAMS:
+                    t = SLACK_LINE_TEAM.search(line)
+                    if not t or t.group(1) not in _SLACK_WORK_TEAMS:
+                        continue
                 base = datetime.strptime(day, "%Y-%m-%d").replace(tzinfo=LOCAL)
                 when = base + timedelta(hours=int(m.group(4)),
                                         minutes=int(m.group(5)),
@@ -1076,6 +1083,144 @@ def last_slack_send(day: str) -> datetime | None:
         return best
     st["at"] = best
     return best
+
+
+# Which Slack workspace was in front, and when.
+#
+# One Slack window holds the work workspace and a personal one, and the focus
+# log can only say "Slack". On 2026-12-21 that billed an afternoon in the
+# personal workspace as work. Asking the window for its title would name the
+# workspace too, but that needs Accessibility, and the grant is tied to the
+# bar's ad-hoc signature, so every rebuild would silently revoke it.
+#
+# The client's console log already has the answer and needs no permission.
+# Every navigation writes a NAVIGATE-LISTENERS line tagged with the team it
+# happened in, and a workspace switch writes one with triggerType
+# TEAM_SWITCH, so the team on the newest such line is the one in front.
+# CLIENT_MOUNT is the exception: at launch every workspace mounts, one after
+# another, and the last to mount is not necessarily the one shown.
+#
+# The log rotates within about a day (three 5 MB files), and backfill has to
+# rebuild last week, so each switch is copied into SLACK_TEAMS_LOG as it is
+# seen. The cursor records where the last read stopped, so a poll reads only
+# what Slack has written since.
+SLACK_BUNDLE = "com.tinyspeck.slackmacgap"
+SLACK_TEAMS_LOG = os.path.join(STATE, "slack-teams.jsonl")
+SLACK_TEAMS_CURSOR = os.path.join(STATE, "slack-teams-cursor.json")
+SLACK_NAV_LINE = re.compile(
+    r"^\[(\d\d)/(\d\d)/(\d\d), (\d\d):(\d\d):(\d\d):\d+\] info: "
+    r"\[NAVIGATE-LISTENERS\] \((T[A-Z0-9]+)\) Starting navigation listeners"
+    r" for triggerType (\w+)")
+# The team tag every client line carries, e.g. "info: [API-Q] (T038H14JA)".
+SLACK_LINE_TEAM = re.compile(r"\] \w+: \[[\w-]+\] \((T[A-Z0-9]+)\)")
+_SLACK_WORK_TEAMS = wc.slack_work_teams()
+_slack_teams_cache: dict = {}
+
+
+def _slack_log_files() -> list[str]:
+    """The console log and its rotations, oldest first.
+
+    Slack rotates by renaming: the live file becomes webapp-console1.log and
+    the old 1 becomes 2.
+    """
+    names = ["webapp-console2.log", "webapp-console1.log", "webapp-console.log"]
+    paths = [os.path.join(SLACK_LOG_DIR, n) for n in names]
+    return [p for p in paths if os.path.exists(p)]
+
+
+def _read_slack_switches() -> list[tuple[float, str]]:
+    """New (epoch, team) navigation readings since the cursor, oldest first.
+
+    The cursor is an (inode, offset) pair. Rotation keeps the inode, so the
+    file the cursor names is found under whatever name it now has, finished
+    from the offset, and every newer file is read whole. A cursor whose file
+    has rotated away entirely restarts from the oldest file; the merge in
+    slack_team_rows() drops anything already recorded.
+    """
+    files = _slack_log_files()
+    if not files:
+        return []
+    cursor = None
+    if os.path.exists(SLACK_TEAMS_CURSOR):
+        with open(SLACK_TEAMS_CURSOR) as f:
+            cursor = json.load(f)
+    start, offset = 0, 0
+    if cursor:
+        inos = [os.stat(p).st_ino for p in files]
+        if cursor["ino"] in inos:
+            start = inos.index(cursor["ino"])
+            offset = cursor["offset"]
+            # A file that shrank under the same inode was truncated in place.
+            if os.stat(files[start]).st_size < offset:
+                offset = 0
+
+    out = []
+    for i, path in enumerate(files[start:]):
+        with open(path, errors="replace") as fh:
+            fh.seek(offset if i == 0 else 0)
+            for line in fh:
+                m = SLACK_NAV_LINE.match(line)
+                if not m or m.group(8) == "CLIENT_MOUNT":
+                    continue
+                mo, d, y, hh, mi, ss = (int(g) for g in m.groups()[:6])
+                when = datetime(2000 + y, mo, d, hh, mi, ss, tzinfo=LOCAL)
+                out.append((when.timestamp(), m.group(7)))
+            end = fh.tell()
+    live = files[-1]
+    os.makedirs(STATE, exist_ok=True)
+    with open(SLACK_TEAMS_CURSOR, "w") as f:
+        json.dump({"ino": os.stat(live).st_ino, "offset": end}, f)
+    return out
+
+
+def slack_team_rows() -> list[tuple[float, str]]:
+    """Every recorded workspace switch, as (epoch, team), oldest first.
+
+    Reads the new part of the console log, appends the switches it finds to
+    SLACK_TEAMS_LOG, and returns the whole record. Re-reads only when the live
+    log has changed size, because focus_rows() calls this on every poll.
+    """
+    files = _slack_log_files()
+    sig = (os.stat(files[-1]).st_size, os.stat(files[-1]).st_ino) if files else None
+    if _slack_teams_cache.get("sig") == sig and "rows" in _slack_teams_cache:
+        return _slack_teams_cache["rows"]
+
+    rows: list[tuple[float, str]] = []
+    if os.path.exists(SLACK_TEAMS_LOG):
+        rows = [(r["at"], r["team"]) for r in
+                (json.loads(l) for l in open(SLACK_TEAMS_LOG) if l.strip())]
+    new = []
+    for at, team in _read_slack_switches():
+        last_at, last_team = rows[-1] if rows else (None, None)
+        if last_at is not None and at <= last_at:
+            continue
+        if team == last_team:
+            continue
+        rows.append((at, team))
+        new.append((at, team))
+    if new:
+        with open(SLACK_TEAMS_LOG, "a") as fh:
+            for at, team in new:
+                fh.write(json.dumps({"at": at, "team": team}) + "\n")
+    _slack_teams_cache.update(sig=sig, rows=rows, ats=[at for at, _ in rows])
+    return rows
+
+
+def slack_team_at(ts: float) -> str | None:
+    """The workspace in front at epoch `ts`, or None before the first switch
+    on record (nothing was recorded then, so it is genuinely unknown)."""
+    rows = slack_team_rows()
+    i = bisect.bisect_right(_slack_teams_cache["ats"], ts) - 1
+    return rows[i][1] if i >= 0 else None
+
+
+def tag_slack_team(row: dict) -> dict:
+    """Add `slack_team` to a Slack focus row, when workspaces are configured."""
+    if _SLACK_WORK_TEAMS and row.get("bundle") == SLACK_BUNDLE:
+        base = datetime.strptime(row["day"], "%Y-%m-%d").replace(tzinfo=LOCAL)
+        row["slack_team"] = slack_team_at(
+            (base + timedelta(seconds=sec_of(row["t"]))).timestamp())
+    return row
 
 
 
@@ -2931,7 +3076,26 @@ def focus_app(sample: dict) -> bool:
         return (bool(tab)
                 and not tab.startswith("[mosh]")
                 and tab not in _GHOSTTY_EXCLUDE_TABS)
+    if bundle == SLACK_BUNDLE and _SLACK_WORK_TEAMS:
+        # None is a sample from before the first recorded switch, when the
+        # workspace was never written down; those count as they always did.
+        team = sample.get("slack_team")
+        return team is None or team in _SLACK_WORK_TEAMS
     return bundle in _FOCUS_INCLUDE_RESOLVED
+
+
+def focus_key(r: dict) -> tuple:
+    """The front THING a focus row names, for telling switches from repeats.
+
+    The bundle, plus the tab for Chrome and Ghostty and the workspace for
+    Slack: moving between two of those inside one app is a switch.
+    """
+    b = r.get("bundle")
+    if b in (CHROME_BUNDLE, GHOSTTY_BUNDLE):
+        return (b, r.get("tab"))
+    if b == SLACK_BUNDLE:
+        return (b, r.get("slack_team"))
+    return (b, None)
 
 
 def focus_counts(sample: dict) -> bool:
@@ -3006,7 +3170,7 @@ def presence_row() -> dict | None:
     if not os.path.exists(PRESENCE_PATH):
         return None
     with open(PRESENCE_PATH) as f:
-        return json.load(f)
+        return tag_slack_team(json.load(f))
 
 
 def focus_rows(day: str) -> list[dict]:
@@ -3026,7 +3190,7 @@ def focus_rows(day: str) -> list[dict]:
             continue
         r = json.loads(line)
         if r.get("day") == day:
-            out.append(r)
+            out.append(tag_slack_team(r))
     return sorted(out, key=lambda r: r["t"])
 
 
@@ -3054,8 +3218,7 @@ def focus_activations(day: str):
     """
     prev = None
     for r in focus_rows(day):
-        b = r.get("bundle")
-        key = (b, r.get("tab") if b in (CHROME_BUNDLE, GHOSTTY_BUNDLE) else None)
+        key = focus_key(r)
         if key != prev:
             yield r
         prev = key
@@ -3189,7 +3352,7 @@ def focus_dwell_for(day: str, exclude_bundles: frozenset = frozenset()
     out, key_prev, anchor = [], None, None
     for r in focus_rows(day):
         b = r.get("bundle")
-        key = (b, r.get("tab") if b in (CHROME_BUNDLE, GHOSTTY_BUNDLE) else None)
+        key = focus_key(r)
         at = sec_of(r["t"])
         # A switch restarts the clock: the activation itself is focus_for()'s
         # to credit, and this function only ever adds to a stay already under
