@@ -30,6 +30,10 @@ Usage:
                                           this minute or at the one given
   worktime-probe.py meeting_discard  -- delete today's latest meeting record
                                           (a call the detector heard that was not one)
+  worktime-probe.py meeting_untitled [first_day] [last_day]  -- closed calls that
+                                          still have the placeholder title (JSON)
+  worktime-probe.py meeting_title <day> <HH:MM> <title>  -- name the call that
+                                          started at that minute; fails if none did
   worktime-probe.py special [on|off|toggle|resume_idle]  -- special time: a separate bucket
                                           that never counts toward main
   worktime-probe.py special_target <hours> <days> [main_pct]  -- special target,
@@ -1566,6 +1570,53 @@ def discard_last_meeting() -> dict | None:
             fh.write(json.dumps(r) + "\n")
     os.replace(tmp, MEETINGS)
     return gone
+
+
+def untitled_meetings(first_day: str, last_day: str) -> list[dict]:
+    """Closed meeting records between two days, inclusive, that still carry
+    the detector's placeholder title.
+
+    The microphone can say a call happened and for how long, never what it
+    was. Titles are filled in afterwards from Zoom (see the worktime-titles
+    skill), and this is the list that work starts from. Open records are left
+    out: their length is not known yet, and length is what the match uses.
+    """
+    if not os.path.exists(MEETINGS):
+        return []
+    out = []
+    for line in open(MEETINGS):
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        if not first_day <= r["day"] <= last_day or r.get("end") is None:
+            continue
+        if (r.get("title") or "meeting") == "meeting":
+            out.append({"day": r["day"], "start": hhmm_of(r["start"]),
+                        "end": hhmm_of(r["end"]),
+                        "minutes": r["end"] - r["start"]})
+    return sorted(out, key=lambda m: (m["day"], m["start"]))
+
+
+def set_meeting_title(day: str, start: int, title: str) -> dict:
+    """Name the meeting record that began at minute `start` of `day`.
+
+    Raises when there is no such record: a title for a call that was never
+    recorded means the caller matched against the wrong day or minute, and
+    quietly doing nothing would hide that.
+    """
+    rows = [json.loads(l) for l in open(MEETINGS) if l.strip()] \
+        if os.path.exists(MEETINGS) else []
+    hit = [r for r in rows if r.get("day") == day and r["start"] == start]
+    if len(hit) != 1:
+        raise ValueError(f"expected one meeting at {day} {hhmm_of(start)}, "
+                         f"found {len(hit)}")
+    hit[0]["title"] = title
+    tmp = f"{MEETINGS}.{os.getpid()}.tmp"
+    with open(tmp, "w") as fh:
+        for r in rows:
+            fh.write(json.dumps(r) + "\n")
+    os.replace(tmp, MEETINGS)
+    return hit[0]
 
 
 def close_open_meetings(when: int | None = None) -> list[dict]:
@@ -6549,6 +6600,19 @@ if __name__ == "__main__":
             "start": hhmm_of(gone["start"]),
             "end": hhmm_of(gone["end"]) if gone.get("end") is not None else None,
         } if gone else None}))
+    elif cmd == "meeting_untitled":
+        # meeting_untitled [first_day] [last_day]  (default: last 31 days)
+        last = sys.argv[3] if len(sys.argv) > 3 else now_local().strftime("%Y-%m-%d")
+        first = sys.argv[2] if len(sys.argv) > 2 else (
+            now_local() - timedelta(days=31)).strftime("%Y-%m-%d")
+        print(json.dumps(untitled_meetings(first, last)))
+    elif cmd == "meeting_title":
+        # meeting_title <day> <HH:MM start> <title>
+        day, start, title = sys.argv[2], to_min(sys.argv[3]), sys.argv[4]
+        rec = set_meeting_title(day, start, title)
+        write_vault_snapshot(day, events_for(day))
+        print(json.dumps({"titled": {"day": day, "start": hhmm_of(rec["start"]),
+                                     "title": rec["title"]}}))
     elif cmd == "missed_call":
         # missed_call yes <block_start> <block_end> <start> <end>
         # missed_call no <block_start> <block_end>
