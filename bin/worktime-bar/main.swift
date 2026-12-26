@@ -2393,7 +2393,7 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemVali
         let tailSub = NSMenu()
         for (title, name) in [("Last activity", "last"),
                               ("End", "cutoff"),
-                              ("Split the difference", "middle")] {
+                              ("Most of the way to the end", "middle")] {
             let mi = NSMenuItem(title: title, action: #selector(pickTailMode(_:)),
                                 keyEquivalent: "")
             mi.representedObject = name

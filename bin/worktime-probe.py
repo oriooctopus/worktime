@@ -243,7 +243,7 @@ UNFOCUSED_DEBT_MAX = 4
 # cutoff lapsed, so the same five minutes and a two-minute cutoff end at seven.
 # "middle" splits the difference. The value is the fraction of the way from the
 # TAIL_SEC end to the cutoff end.
-TAIL_MODES = {"last": 0.0, "middle": 0.5, "cutoff": 1.0}
+TAIL_MODES = {"last": 0.0, "middle": 0.8, "cutoff": 1.0}
 TAIL_MODE_FILE = os.path.join(STATE, "tail-mode.json")
 DEFAULT_TAIL_MODE = "cutoff"
 

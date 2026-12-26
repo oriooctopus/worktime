@@ -1826,11 +1826,11 @@ class TailModeTests(unittest.TestCase):
         self.assertEqual(self._first_end(wp.TAIL_MODES["cutoff"]),
                          HH(10, 5) + wp.GAP_AFTER * 60)
 
-    def test_middle_splits_the_difference(self):
+    def test_middle_runs_most_of_the_way_to_the_cutoff(self):
         last = HH(10, 5) + wp.TAIL_SEC
         cutoff = HH(10, 5) + wp.GAP_AFTER * 60
         self.assertEqual(self._first_end(wp.TAIL_MODES["middle"]),
-                         last + (cutoff - last) // 2)
+                         last + int(0.8 * (cutoff - last)))
 
     def test_tail_never_reaches_the_next_bout(self):
         stamps = [HH(10, 0), HH(10, 0) + wp.GAP_AFTER * 60 + 5]
