@@ -549,11 +549,11 @@ def build_bouts(stamps: list[int],
         if i == 0:
             lead_used[i] = min(want, raw[i][0])
             continue
-        # One second more than the threshold that split this pair, so the union
-        # later -- which chains anything within that threshold -- cannot swallow
-        # the gap it just preserved.
-        budgets[i] = max(0, raw[i][0] - raw[i - 1][1]
-                         - (1 if tail_frac else split_at[i] + 1))
+        # Two bouts never rejoin (see merge_spans), so the budget only has to
+        # keep one second between them. Reserving the whole cutoff as well left
+        # no room at all for two unfocused prompts 31s apart under a 30s cutoff,
+        # and the lone prompt between them published as a zero-length period.
+        budgets[i] = max(0, raw[i][0] - raw[i - 1][1] - 1)
         tail_used[i - 1] = min(tail_used[i - 1], budgets[i])
         lead_used[i] = min(want, budgets[i] - tail_used[i - 1])
 
