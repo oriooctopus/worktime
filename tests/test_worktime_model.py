@@ -298,8 +298,9 @@ class FocusModes(unittest.TestCase):
         self.assertEqual(len(before), 1, "the focused morning stays one period")
         self.assertEqual(len(after), 6, "the unfocused afternoon fragments")
 
-    def test_default_mode_is_focused(self):
-        self.assertEqual(wp.mode_timeline("1970-01-01"), [(0, "focused")])
+    def test_unfocused_is_the_only_mode(self):
+        self.assertEqual(wp.mode_timeline("1970-01-01"), [(0, "unfocused")])
+        self.assertEqual(wp.mode_now(), "unfocused")
 
 
 class BreaksAreFinal(unittest.TestCase):

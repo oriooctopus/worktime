@@ -226,7 +226,7 @@ struct Status {
     var quietSince: String?
     var quietSec: Int?
     var gapAfterSec: Int?
-    var mode = "focused"
+    var mode = "unfocused"
     var tailMode = "cutoff"
     var shortFocusMinSec: Int?
     var shortFocusRecent: [Int] = []
@@ -2388,22 +2388,6 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemVali
         m.addItem(closeItem)
         m.addItem(.separator())
 
-        // Two checked rows rather than one "Unfocused ✓" toggle. The mode
-        // changes how the whole day is read, so which rule is running has to be
-        // legible at a glance and not inferable only from the absence of a
-        // mark -- and naming both makes the pair read as a choice between two
-        // ways of working instead of a setting that is on or off.
-        let modes = NSMenuItem(title: "Tracking", action: nil, keyEquivalent: "")
-        modes.isEnabled = false
-        m.addItem(modes)
-        for (title, name) in [("Focused — 2m cutoff", "focused"),
-                              ("Unfocused — 30s, widening to 90s", "unfocused")] {
-            let mi = NSMenuItem(title: title, action: #selector(pickMode(_:)),
-                                keyEquivalent: "")
-            mi.representedObject = name
-            mi.state = status.mode == name ? .on : .off
-            m.addItem(mi)
-        }
         // Where a period ends once the cutoff has lapsed: at the last tracked
         // event, at the cutoff itself, or halfway between the two.
         let tailSub = NSMenu()
@@ -2614,7 +2598,7 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemVali
             s.quietSince = j["quiet_since"] as? String
             s.quietSec = j["quiet_sec"] as? Int
             s.gapAfterSec = j["gap_after_sec"] as? Int
-            s.mode = j["mode"] as? String ?? "focused"
+            s.mode = j["mode"] as? String ?? "unfocused"
             s.tailMode = j["tail_mode"] as? String ?? "cutoff"
             s.shortFocusMinSec = j["short_focus_min_sec"] as? Int
             s.shortFocusRecent = j["short_focus_recent"] as? [Int] ?? []
@@ -2850,8 +2834,6 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemVali
         }
     }
 
-    // The clicked item carries the mode name, so both rows share one action and
-    // neither can drift from the title beside its own checkmark.
     // Purely a way of looking at what the last poll already returned, so this
     // asks the probe for nothing and changes nothing but which rows are
     // hidden. Deliberately NOT a rebuild: emptying the menu to put the other
@@ -2873,14 +2855,6 @@ final class Bar: NSObject, NSApplicationDelegate, NSMenuDelegate, NSMenuItemVali
         activityHeader?.title = grouped ? "Recent activity — sessions"
                                         : "Recent activity"
         activityToggle?.setOn(grouped)
-    }
-
-    @objc func pickMode(_ sender: NSMenuItem) {
-        guard let name = sender.representedObject as? String else { return }
-        probeQueue.async {
-            _ = runProbe(["mode", name])
-            DispatchQueue.main.async { self.refresh() }
-        }
     }
 
     @objc func pickTailMode(_ sender: NSMenuItem) {

@@ -259,30 +259,8 @@ MARK_MAX_OPEN_MIN = 30    # an open manual mark expires after this, un-clicked
 CONFIRM_WINDOW = 10       # min of post-ping activity that turns silence into a real label
 
 
-def read_mode_log() -> list[tuple[datetime, str]]:
-    if not os.path.exists(MODEFILE):
-        return []
-    rows = []
-    for line in open(MODEFILE):
-        if line.strip():
-            r = json.loads(line)
-            rows.append((datetime.fromisoformat(r["t"]), r["mode"]))
-    rows.sort(key=lambda r: r[0])
-    return rows
-
-
 def mode_now() -> str:
-    rows = read_mode_log()
-    return rows[-1][1] if rows else "focused"
-
-
-def set_mode(mode: str) -> str:
-    if mode not in MODES:
-        raise SystemExit(f"mode must be one of: {', '.join(MODES)}")
-    os.makedirs(STATE, exist_ok=True)
-    with open(MODEFILE, "a") as fh:
-        fh.write(json.dumps({"t": now_local().isoformat(), "mode": mode}) + "\n")
-    return mode
+    return "unfocused"
 
 
 def tail_mode() -> str:
@@ -393,24 +371,13 @@ def set_short_focus(on: bool, min_sec: int | None = None) -> int | None:
 
 
 def mode_timeline(day: str) -> list[tuple[int, str]]:
-    """(second-of-day, mode) transitions governing `day`, earliest first.
+    """(second-of-day, mode) transitions governing `day`.
 
-    A log rather than one stored current value, because the mode has to apply
-    to when the work happened and not to when the question is asked. A single
-    setting would re-derive the whole day under whatever is selected now: flip
-    to unfocused at three in the afternoon and the morning's real, focused work
-    retroactively shatters into thirty-second fragments. The log confines a
-    change to what follows it.
+    Unfocused is the only mode: focused mode (a flat two-minute cutoff) was
+    removed, so every day is read under the unfocused ramp. The timeline shape
+    is kept because the bout builders take one.
     """
-    carry = "focused"
-    out = []
-    for when, mode in read_mode_log():
-        d = when.strftime("%Y-%m-%d")
-        if d < day:
-            carry = mode
-        elif d == day:
-            out.append((when.hour * 3600 + when.minute * 60 + when.second, mode))
-    return [(0, carry)] + out
+    return [(0, "unfocused")]
 
 
 def mode_at(timeline: list[tuple[int, str]], sec: int) -> str:
@@ -6484,13 +6451,6 @@ if __name__ == "__main__":
     elif cmd == "link_last":
         print(json.dumps(link_last_session()))
     elif cmd == "mode":
-        # Bare `mode` reads, `mode <name>` sets. Setting rebuilds the snapshot
-        # so the dashboard and the menu redraw under the new rule at once
-        # instead of at the next cron check.
-        if len(sys.argv) > 2:
-            set_mode(sys.argv[2])
-            day = now_local().strftime("%Y-%m-%d")
-            write_vault_snapshot(day, events_for(day))
         print(json.dumps({"mode": mode_now()}))
     elif cmd == "tail_mode":
         # Bare `tail_mode` reads, `tail_mode <last|middle|cutoff>` sets and

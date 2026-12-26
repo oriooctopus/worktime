@@ -378,6 +378,9 @@ class MergesTheGapCase(unittest.TestCase):
         # Prompting right now, so the newest period is the current session and
         # the link reaches past it. The morning and the present are one stretch
         # afterwards, which is the whole point of the row.
+        # Unfocused is the only mode, so "right now" means inside its short
+        # cutoff: the last prompt was 14:00 and it is 14:20 now.
+        self.now = datetime(2026, 3, 4, 12, 14, 20)
         events = self.prompts(((9, 0), (10, 30)), ((12, 10), (12, 14)))
         wp.write_vault_snapshot(DAY, events)
         before = self.periods()
