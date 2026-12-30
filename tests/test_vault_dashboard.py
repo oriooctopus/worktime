@@ -307,21 +307,19 @@ class TestVaultDashboardWeekDefault(unittest.TestCase):
             "const liveTip = () => ({ style: {} });",
             "const goLedger = async () => {};",
             "const go = async () => {};",
-            "const paintWeek = () => {};",
+            "let renderedDays = [];",
+            "const paintWeek = (days) => { renderedDays = days; };",
             "const localStorage = { setItem: () => {} };",
             go_week.group(0),
             set_mode.group(0),
             "(async () => {",
             "  await setMode(mode);",
-            "  const onLoad = title.textContent;",
-            '  if (onLoad !== "Week of Dec 28 – Jan 3 · this week") throw new Error("fresh Week default: " + onLoad);',
+            "  const onLoad = { weekMon, days: [...renderedDays] };",
             '  mode = "day";',
             '  await setMode("week");',
-            "  const onEntry = title.textContent;",
-            '  if (onEntry !== "Week of Dec 28 – Jan 3 · this week") throw new Error("Week-button default: " + onEntry);',
+            "  const onEntry = { weekMon, days: [...renderedDays] };",
             '  await setMode("week", null, "2026-12-21");',
-            "  const historical = title.textContent;",
-            '  if (historical !== "Week of Dec 21 – Dec 27") throw new Error("historical target: " + historical);',
+            "  const historical = { weekMon, days: [...renderedDays] };",
             '  if (day !== "2026-12-22") throw new Error("saved Day selection changed");',
             "  process.stdout.write(JSON.stringify({ onLoad, onEntry, historical, savedDay: day }));",
             "})().catch((error) => { console.error(error); process.exitCode = 1; });",
@@ -335,10 +333,14 @@ class TestVaultDashboardWeekDefault(unittest.TestCase):
             proc = subprocess.run(["node", script_path], capture_output=True, text=True, env=env)
 
         self.assertEqual(proc.returncode, 0, "live Worktime source failed: %s" % proc.stderr)
+        current_week = ["2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31",
+                        "2027-01-01", "2027-01-02", "2027-01-03"]
+        previous_week = ["2026-12-21", "2026-12-22", "2026-12-23", "2026-12-24",
+                         "2026-12-25", "2026-12-26", "2026-12-27"]
         self.assertEqual(json.loads(proc.stdout), {
-            "onLoad": "Week of Dec 28 – Jan 3 · this week",
-            "onEntry": "Week of Dec 28 – Jan 3 · this week",
-            "historical": "Week of Dec 21 – Dec 27",
+            "onLoad": {"weekMon": "2026-12-28", "days": current_week},
+            "onEntry": {"weekMon": "2026-12-28", "days": current_week},
+            "historical": {"weekMon": "2026-12-21", "days": previous_week},
             "savedDay": "2026-12-22",
         })
 
