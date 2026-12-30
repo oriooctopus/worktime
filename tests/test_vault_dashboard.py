@@ -19,7 +19,7 @@ import sys
 import tempfile
 import unittest
 
-VAULT_NOTE = "/home/esme/obsidian-vault/Dashboard/Vault Dashboard.md"
+VAULT_NOTE = os.environ.get("WORKTIME_VAULT_NOTE", "/home/esme/obsidian-vault/Dashboard/Vault Dashboard.md")
 SUMMARY_MD = "/home/esme/obsidian-vault/Dashboard/usage/summary.md"
 
 USAGE_MODULE_PATH = os.path.expanduser("~/.claude/bin/usage-by-session.py")
@@ -177,6 +177,18 @@ class TestVaultDashboardTabContract(unittest.TestCase):
                 failures.append(open_line)
             prev_fence_line = open_line
         self.assertEqual(failures, [], "dataviewjs fences with no preceding ## heading: lines %r" % (failures,))
+
+    def test_week_mode_defaults_to_current_week_not_saved_day(self):
+        """A persisted Day selection must not make the default Week view open an old week.
+        Explicit week links remain allowed through `toWeek`."""
+        week_source = next(
+            (src for _open, _close, src in self.fences
+             if 'const DIR = "Dashboard/worktime";' in src),
+            None,
+        )
+        self.assertIsNotNone(week_source, "could not find the Worktime dataviewjs block")
+        self.assertIn("let weekMon = monday(iso(new Date()));", week_source)
+        self.assertIn("weekMon = toWeek || monday(iso(new Date()));", week_source)
 
     def test_a4_usage_widget_reads_adapter_not_cached_dv_io_load(self):
         """Regression guard for the 2026-09-21 stale-cache bug: the Usage
