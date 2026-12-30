@@ -7,6 +7,7 @@ every machine this suite runs on -- all tests here SKIP (never fail) when it
 is absent. Same for the usage summary.md data file used by the Tier B tests.
 
 Run: python3 -m pytest tests/test_vault_dashboard.py -q
+Set WORKTIME_VAULT_NOTE if your dashboard is outside ~/Documents/Main or the default Linux vault.
 """
 import copy
 import importlib.util
@@ -20,7 +21,11 @@ import tempfile
 import unittest
 
 VAULT_NOTE = "/home/esme/obsidian-vault/Dashboard/Vault Dashboard.md"
-WEEK_DEFAULT_NOTE = os.environ.get("WORKTIME_VAULT_NOTE", VAULT_NOTE)
+LOCAL_VAULT_NOTE = os.path.expanduser("~/Documents/Main/Dashboard/Vault Dashboard.md")
+WEEK_DEFAULT_NOTE = os.environ.get(
+    "WORKTIME_VAULT_NOTE",
+    LOCAL_VAULT_NOTE if os.path.exists(LOCAL_VAULT_NOTE) else VAULT_NOTE,
+)
 SUMMARY_MD = "/home/esme/obsidian-vault/Dashboard/usage/summary.md"
 
 USAGE_MODULE_PATH = os.path.expanduser("~/.claude/bin/usage-by-session.py")
@@ -249,17 +254,93 @@ class TestVaultDashboardWeekDefault(unittest.TestCase):
     def setUpClass(cls):
         cls.fences = _dataviewjs_fences(_read(WEEK_DEFAULT_NOTE))
 
+    @unittest.skipUnless(_has_node(), "node not available for JavaScript behavior check")
     def test_week_mode_defaults_to_current_week_not_saved_day(self):
-        """A persisted Day selection must not make the default Week view open an old week.
-        Explicit week links remain allowed through `toWeek`."""
-        week_source = next(
+        """Execute live Week setup and transition with a saved Day in the previous week."""
+        source = next(
             (src for _open, _close, src in self.fences
              if 'const DIR = "Dashboard/worktime";' in src),
             None,
         )
-        self.assertIsNotNone(week_source, "could not find the Worktime dataviewjs block")
-        self.assertIn("let weekMon = monday(iso(new Date()));", week_source)
-        self.assertIn("weekMon = toWeek || monday(iso(new Date()));", week_source)
+        self.assertIsNotNone(source, "could not find the Worktime dataviewjs block")
+
+        iso = re.search(r"(?m)^[ \t]*const iso = d => .*\n[ \t]*\+ .*;$", source)
+        shift = re.search(r"(?m)^[ \t]*const shift = .*;$", source)
+        monday = re.search(r"(?ms)^[ \t]*const monday = .*?^[ \t]*[}];", source)
+        md_label = re.search(
+            r"(?m)^[ \t]*const mdLabel = .*\n[ \t]*[.]toLocaleDateString.*;$",
+            source,
+        )
+        week_mon = re.search(r"(?m)^[ \t]*let weekMon = ([^;]+);$", source)
+        go_week = re.search(r"(?ms)^[ \t]*const goWeek = async .*?^[ \t]*[}];", source)
+        set_mode = re.search(r"(?ms)^[ \t]*const setMode = async .*?^[ \t]*[}];", source)
+        for label, match in (("iso", iso), ("shift", shift), ("monday", monday),
+                             ("mdLabel", md_label), ("weekMon", week_mon),
+                             ("goWeek", go_week), ("setMode", set_mode)):
+            self.assertIsNotNone(match, "could not extract live %s source" % label)
+
+        js = chr(10).join([
+            "const RealDate = Date;",
+            "globalThis.Date = class extends RealDate {",
+            '  constructor(...args) { super(...(args.length ? args : ["2026-12-30T12:00:00"])); }',
+            "};",
+            iso.group(0), shift.group(0), monday.group(0), md_label.group(0),
+            'const MKEY = "__worktimeMode";',
+            'let mode = "week";',
+            'const day = "2026-12-22";',
+            week_mon.group(0),
+            'const dates = ["2026-12-30", "2026-12-22"];',
+            'const oldestMon = "2026-12-21";',
+            'const newestMon = () => "2027-01-04";',
+            "const touch = () => {};",
+            'const CARD_ID = "week-card";',
+            "const document = { getElementById: () => null };",
+            "const load = async (date) => ({ date, work_sec: 60, worked: [] });",
+            'const title = { textContent: "" };',
+            "const prev = { style: {}, disabled: false };",
+            "const next = { style: {}, disabled: false };",
+            "const zoomOut = { style: {} };",
+            "const reset = { style: {} };",
+            "const zlabel = { style: {} };",
+            "const feedWarn = { hidden: false };",
+            "const styleToggle = () => {};",
+            "const liveTip = () => ({ style: {} });",
+            "const goLedger = async () => {};",
+            "const go = async () => {};",
+            "const paintWeek = () => {};",
+            "const localStorage = { setItem: () => {} };",
+            go_week.group(0),
+            set_mode.group(0),
+            "(async () => {",
+            "  await setMode(mode);",
+            "  const onLoad = title.textContent;",
+            '  if (onLoad !== "Week of Dec 28 – Jan 3 · this week") throw new Error("fresh Week default: " + onLoad);',
+            '  mode = "day";',
+            '  await setMode("week");',
+            "  const onEntry = title.textContent;",
+            '  if (onEntry !== "Week of Dec 28 – Jan 3 · this week") throw new Error("Week-button default: " + onEntry);',
+            '  await setMode("week", null, "2026-12-21");',
+            "  const historical = title.textContent;",
+            '  if (historical !== "Week of Dec 21 – Dec 27") throw new Error("historical target: " + historical);',
+            '  if (day !== "2026-12-22") throw new Error("saved Day selection changed");',
+            "  process.stdout.write(JSON.stringify({ onLoad, onEntry, historical, savedDay: day }));",
+            "})().catch((error) => { console.error(error); process.exitCode = 1; });",
+        ])
+        env = os.environ.copy()
+        env["TZ"] = "America/Los_Angeles"
+        with tempfile.TemporaryDirectory() as temp_dir:
+            script_path = os.path.join(temp_dir, "week_default.js")
+            with open(script_path, "w", encoding="utf-8") as script_file:
+                script_file.write(js)
+            proc = subprocess.run(["node", script_path], capture_output=True, text=True, env=env)
+
+        self.assertEqual(proc.returncode, 0, "live Worktime source failed: %s" % proc.stderr)
+        self.assertEqual(json.loads(proc.stdout), {
+            "onLoad": "Week of Dec 28 – Jan 3 · this week",
+            "onEntry": "Week of Dec 28 – Jan 3 · this week",
+            "historical": "Week of Dec 21 – Dec 27",
+            "savedDay": "2026-12-22",
+        })
 
 
 # --------------------------------------------------------------------------
